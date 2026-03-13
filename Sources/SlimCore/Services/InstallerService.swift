@@ -17,14 +17,73 @@ public enum InstallerError: Error, LocalizedError {
     }
 }
 
+public protocol PrivilegedScriptRunning: Sendable {
+    func runWithAdministratorPrivileges(command: String) async throws -> CommandResult
+}
+
+public enum PrivilegedScriptRunnerError: Error, LocalizedError {
+    case scriptInitializationFailed
+    case scriptExecutionFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .scriptInitializationFailed:
+            return "Failed to initialize AppleScript for privileged install command."
+        case .scriptExecutionFailed(let details):
+            return "Privileged install command failed: \(details)"
+        }
+    }
+}
+
+public actor AppleScriptPrivilegedRunner: PrivilegedScriptRunning {
+    public init() {}
+
+    public func runWithAdministratorPrivileges(command: String) async throws -> CommandResult {
+        let escapedCommand = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"\(escapedCommand)\" with administrator privileges"
+
+        return try await MainActor.run {
+            var executionError: NSDictionary?
+            guard let script = NSAppleScript(source: source) else {
+                throw PrivilegedScriptRunnerError.scriptInitializationFailed
+            }
+
+            let descriptor = script.executeAndReturnError(&executionError)
+            if let executionError {
+                let message = (executionError[NSAppleScript.errorMessage] as? String)
+                    ?? (executionError[NSLocalizedDescriptionKey] as? String)
+                    ?? executionError.description
+
+                throw PrivilegedScriptRunnerError.scriptExecutionFailed(message)
+            }
+
+            return CommandResult(
+                command: "applescript",
+                arguments: [source],
+                stdout: descriptor.stringValue ?? "",
+                stderr: "",
+                exitCode: 0
+            )
+        }
+    }
+}
+
 public actor InstallerService {
     private let commandRunner: any CommandRunning
     private let dependencies: DependencyService
+    private let privilegedRunner: any PrivilegedScriptRunning
     private let installCommand = "curl -sL https://slim.sh/install.sh | sh"
 
-    public init(commandRunner: any CommandRunning, dependencies: DependencyService) {
+    public init(
+        commandRunner: any CommandRunning,
+        dependencies: DependencyService,
+        privilegedRunner: any PrivilegedScriptRunning = AppleScriptPrivilegedRunner()
+    ) {
         self.commandRunner = commandRunner
         self.dependencies = dependencies
+        self.privilegedRunner = privilegedRunner
     }
 
     public func installSlim(progress: @escaping @Sendable (String) -> Void) async throws {
@@ -64,16 +123,7 @@ public actor InstallerService {
     }
 
     private func runElevatedInstall() async throws -> CommandResult {
-        let escapedCommand = installCommand
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "do shell script \"\(escapedCommand)\" with administrator privileges"
-
-        return try await commandRunner.run(
-            "osascript",
-            arguments: ["-e", script],
-            environment: [:]
-        )
+        try await privilegedRunner.runWithAdministratorPrivileges(command: installCommand)
     }
 
     private func shouldRetryWithAdminAuthorization(_ output: String) -> Bool {
