@@ -24,6 +24,7 @@ public final class MenuBarViewModel: ObservableObject {
     private let refreshIntervalNanoseconds: UInt64
     private let authRetryIntervalNanoseconds: UInt64
     private var hasLoaded = false
+    private var isShuttingDown = false
     private var refreshTask: Task<Void, Never>?
     private var authRetryTasks: [UUID: Task<Void, Never>] = [:]
     private var startingTunnelIDs: Set<UUID> = []
@@ -197,6 +198,11 @@ public final class MenuBarViewModel: ObservableObject {
     }
 
     public func shutdown() async {
+        guard !isShuttingDown else {
+            return
+        }
+        isShuttingDown = true
+
         stopAutoRefresh()
         for id in Array(authRetryTasks.keys) {
             cancelAuthRetry(for: id)
