@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Foundation
+import ServiceManagement
 import SlimCore
 
 struct MenuBarContentView: View {
@@ -32,6 +33,22 @@ struct MenuBarContentView: View {
             }
 
             Divider()
+
+            Menu {
+                Button {
+                    runSlimLoginInTerminal()
+                } label: {
+                    Label("Slim Login", systemImage: "person.badge.key")
+                }
+
+                Divider()
+
+                Toggle(isOn: launchAtLoginBinding) {
+                    Label("Launch at Login", systemImage: "power.circle")
+                }
+            } label: {
+                Label("Settings", systemImage: "gear")
+            }
 
             Button {
                 Task { await viewModel.refreshContainers() }
@@ -163,6 +180,23 @@ struct MenuBarContentView: View {
                 }
             }
         }
+    }
+
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { SMAppService.mainApp.status == .enabled },
+            set: { enabled in
+                do {
+                    if enabled {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                } catch {
+                    // non-fatal: user may have denied the request
+                }
+            }
+        )
     }
 
     private func statusRow(label: String) -> some View {
