@@ -1,14 +1,14 @@
 import Foundation
 
 public enum InstallerError: Error, LocalizedError {
-    case homebrewUnavailable
+    case curlUnavailable
     case installFailed(String)
     case verificationFailed
 
     public var errorDescription: String? {
         switch self {
-        case .homebrewUnavailable:
-            return "Homebrew is required for auto-install, but it was not found on this machine."
+        case .curlUnavailable:
+            return "The `curl` command is required for auto-install, but it was not found on this machine."
         case .installFailed(let details):
             return "Slim installation failed: \(details)"
         case .verificationFailed:
@@ -32,21 +32,19 @@ public actor InstallerService {
             return
         }
 
-        guard await dependencies.hasCommand("brew") else {
-            throw InstallerError.homebrewUnavailable
+        guard await dependencies.hasCommand("curl") else {
+            throw InstallerError.curlUnavailable
         }
 
-        progress("Installing Slim with Homebrew...")
-        var result = try await commandRunner.run("brew", arguments: ["install", "slim"], environment: [:])
+        progress("Installing Slim using the official installer script...")
+        let result = try await commandRunner.run(
+            "sh",
+            arguments: ["-lc", "curl -sL https://slim.sh/install.sh | sh"],
+            environment: [:]
+        )
 
         if !result.wasSuccessful {
-            progress("Primary install failed. Trying sourcegraph tap fallback...")
-            _ = try await commandRunner.run("brew", arguments: ["tap", "sourcegraph/tap"], environment: [:])
-            result = try await commandRunner.run("brew", arguments: ["install", "sourcegraph/tap/slim"], environment: [:])
-
-            if !result.wasSuccessful {
-                throw InstallerError.installFailed(result.preferredErrorOutput)
-            }
+            throw InstallerError.installFailed(result.preferredErrorOutput)
         }
 
         guard await dependencies.hasCommand("slim") else {

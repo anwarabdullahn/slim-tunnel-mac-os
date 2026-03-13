@@ -167,9 +167,29 @@ public actor CommandRunner: CommandRunning {
         environment.forEach { key, value in
             mergedEnvironment[key] = value
         }
+        mergedEnvironment["PATH"] = makeAugmentedPath(from: mergedEnvironment["PATH"])
         process.environment = mergedEnvironment
 
         return process
+    }
+
+    private func makeAugmentedPath(from currentPath: String?) -> String {
+        var pathComponents = (currentPath ?? "")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        let extraComponents = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(NSHomeDirectory())/.slim/bin"
+        ]
+
+        for component in extraComponents where !pathComponents.contains(component) {
+            pathComponents.append(component)
+        }
+
+        return pathComponents.joined(separator: ":")
     }
 }
 
