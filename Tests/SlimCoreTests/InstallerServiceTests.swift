@@ -4,10 +4,11 @@ import XCTest
 final class InstallerServiceTests: XCTestCase {
     func testInstallSlimSkipsWhenAlreadyInstalled() async throws {
         let mock = MockCommandRunner()
+        let privilegedRunner = MockPrivilegedScriptRunner()
         await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
 
         let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService, privilegedRunner: privilegedRunner)
 
         let progress = LockedStringBuffer()
         try await installer.installSlim { message in
@@ -21,6 +22,7 @@ final class InstallerServiceTests: XCTestCase {
 
     func testInstallSlimUsesOfficialScriptPath() async throws {
         let mock = MockCommandRunner()
+        let privilegedRunner = MockPrivilegedScriptRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
         await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
         await mock.enqueueRunResponse(
@@ -35,7 +37,7 @@ final class InstallerServiceTests: XCTestCase {
         await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
 
         let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService, privilegedRunner: privilegedRunner)
 
         let progress = LockedStringBuffer()
         try await installer.installSlim { message in
@@ -51,6 +53,7 @@ final class InstallerServiceTests: XCTestCase {
 
     func testInstallSlimThrowsWhenScriptFails() async {
         let mock = MockCommandRunner()
+        let privilegedRunner = MockPrivilegedScriptRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
         await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
         await mock.enqueueRunResponse(
@@ -65,7 +68,7 @@ final class InstallerServiceTests: XCTestCase {
         )
 
         let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService, privilegedRunner: privilegedRunner)
 
         do {
             try await installer.installSlim { _ in }
@@ -84,6 +87,7 @@ final class InstallerServiceTests: XCTestCase {
 
     func testInstallSlimRetriesWithAdminAuthorizationWhenPasswordIsRequired() async throws {
         let mock = MockCommandRunner()
+        let privilegedRunner = MockPrivilegedScriptRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
         await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
         await mock.enqueueRunResponse(
@@ -96,19 +100,10 @@ final class InstallerServiceTests: XCTestCase {
                 )
             )
         )
-        await mock.enqueueRunResponse(
-            .success(
-                .testValue(
-                    command: "osascript",
-                    arguments: ["-e", "do shell script \"curl -sL https://slim.sh/install.sh | sh\" with administrator privileges"],
-                    exitCode: 0
-                )
-            )
-        )
         await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
 
         let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService, privilegedRunner: privilegedRunner)
 
         let progress = LockedStringBuffer()
         try await installer.installSlim { message in
@@ -118,17 +113,21 @@ final class InstallerServiceTests: XCTestCase {
         XCTAssertTrue(progress.values.contains("Installer needs administrator permission. Prompting for password..."))
         XCTAssertTrue(progress.values.contains("Slim installed successfully."))
 
+        let privilegedInvocations = await privilegedRunner.recordedCommands()
+        XCTAssertEqual(privilegedInvocations, ["curl -sL https://slim.sh/install.sh | sh"])
+
         let invocations = await mock.recordedInvocations()
-        XCTAssertEqual(invocations.map(\.command), ["which", "which", "sh", "osascript", "which"])
+        XCTAssertEqual(invocations.map(\.command), ["which", "which", "sh", "which"])
     }
 
     func testInstallSlimThrowsWhenCurlIsMissing() async {
         let mock = MockCommandRunner()
+        let privilegedRunner = MockPrivilegedScriptRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
         await mock.enqueueRunResponse(.success(whichMissing(command: "curl")))
 
         let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService, privilegedRunner: privilegedRunner)
 
         do {
             try await installer.installSlim { _ in }
@@ -151,6 +150,26 @@ final class InstallerServiceTests: XCTestCase {
 
     private func whichMissing(command: String) -> CommandResult {
         .testValue(command: "which", arguments: [command], stdout: "", stderr: "", exitCode: 1)
+    }
+}
+
+private actor MockPrivilegedScriptRunner: PrivilegedScriptRunning {
+    private var commands: [String] = []
+    private var response: Result<CommandResult, Error> = .success(
+        .testValue(
+            command: "applescript",
+            arguments: ["do shell script \"curl -sL https://slim.sh/install.sh | sh\" with administrator privileges"],
+            exitCode: 0
+        )
+    )
+
+    func runWithAdministratorPrivileges(command: String) async throws -> CommandResult {
+        commands.append(command)
+        return try response.get()
+    }
+
+    func recordedCommands() -> [String] {
+        commands
     }
 }
 
