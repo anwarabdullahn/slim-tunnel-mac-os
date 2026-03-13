@@ -153,6 +153,31 @@ public final class MenuBarViewModel: ObservableObject {
     }
 
     public func expose(container: RunningContainer, port: ContainerPort) {
+        if let existingTunnel = tunnels.first(where: { $0.containerId == container.id && $0.hostPort == port.hostPort }) {
+            guard existingTunnel.status == .failed else {
+                record(
+                    .info,
+                    category: "tunnel",
+                    "Skipped expose; tunnel already exists",
+                    metadata: [
+                        "container": container.name,
+                        "hostPort": String(port.hostPort),
+                        "status": existingTunnel.status.rawValue
+                    ]
+                )
+                return
+            }
+
+            restartTunnel(
+                tunnelID: existingTunnel.id,
+                containerID: container.id,
+                containerName: container.name,
+                hostPort: port.hostPort,
+                source: "re-expose"
+            )
+            return
+        }
+
         let tunnelID = UUID()
         tunnelStore.upsert(
             TunnelState(
@@ -177,6 +202,24 @@ public final class MenuBarViewModel: ObservableObject {
             containerID: container.id,
             containerName: container.name,
             hostPort: port.hostPort
+        )
+    }
+
+    public func retryTunnel(id: UUID) {
+        guard let tunnel = tunnels.first(where: { $0.id == id }) else {
+            return
+        }
+
+        guard tunnel.status == .failed else {
+            return
+        }
+
+        restartTunnel(
+            tunnelID: tunnel.id,
+            containerID: tunnel.containerId,
+            containerName: tunnel.containerName,
+            hostPort: tunnel.hostPort,
+            source: "manual-retry"
         )
     }
 
@@ -282,6 +325,43 @@ public final class MenuBarViewModel: ObservableObject {
             tunnel.errorMessage = mappedMessage
         }
         syncTunnelsFromStore()
+    }
+
+    private func restartTunnel(
+        tunnelID: UUID,
+        containerID: String,
+        containerName: String,
+        hostPort: Int,
+        source: String
+    ) {
+        startingTunnelIDs.remove(tunnelID)
+        cancelAuthRetry(for: tunnelID)
+
+        tunnelStore.update(id: tunnelID) { tunnel in
+            tunnel.status = .starting
+            tunnel.publicURL = nil
+            tunnel.errorMessage = nil
+        }
+        syncTunnelsFromStore()
+
+        record(
+            .info,
+            category: "tunnel",
+            "Retrying tunnel",
+            metadata: [
+                "tunnelID": tunnelID.uuidString,
+                "container": containerName,
+                "hostPort": String(hostPort),
+                "source": source
+            ]
+        )
+
+        startTunnelProcess(
+            tunnelID: tunnelID,
+            containerID: containerID,
+            containerName: containerName,
+            hostPort: hostPort
+        )
     }
 
     private func startTunnelProcess(

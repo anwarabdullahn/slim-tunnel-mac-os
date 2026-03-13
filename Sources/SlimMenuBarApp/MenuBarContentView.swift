@@ -128,6 +128,12 @@ struct MenuBarContentView: View {
                         }
                     }
 
+                    if tunnel.status == .failed {
+                        Button("Retry Tunnel") {
+                            viewModel.retryTunnel(id: tunnel.id)
+                        }
+                    }
+
                     Button("Stop Tunnel") {
                         viewModel.stopTunnel(id: tunnel.id)
                     }
