@@ -220,27 +220,17 @@ struct MenuBarContentView: View {
     }
 
     private func tunnelStatusLabel(_ tunnel: TunnelState) -> some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(tunnelStatusColor(tunnel.status))
-                .frame(width: 8, height: 8)
-                .overlay(
-                    Circle()
-                        .stroke(.black.opacity(0.15), lineWidth: 0.5)
-                )
-
-            Text("\(tunnel.containerName):\(tunnel.hostPort) - \(tunnel.status.label)")
-        }
+        Text("\(tunnelStatusDot(tunnel.status)) \(tunnel.containerName):\(tunnel.hostPort) - \(tunnel.status.label)")
     }
 
-    private func tunnelStatusColor(_ status: TunnelStatus) -> Color {
+    private func tunnelStatusDot(_ status: TunnelStatus) -> String {
         switch status {
         case .active:
-            return .green
+            return "🟢"
         case .starting, .stopping:
-            return .yellow
+            return "🟡"
         case .failed:
-            return .red
+            return "🔴"
         }
     }
 }
