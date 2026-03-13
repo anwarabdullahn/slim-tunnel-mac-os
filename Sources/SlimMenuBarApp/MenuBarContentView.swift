@@ -89,7 +89,7 @@ struct MenuBarContentView: View {
             ForEach(viewModel.containers) { container in
                 let containerTunnels = tunnels(for: container)
 
-                Menu(containerMenuTitle(container: container, tunnels: containerTunnels)) {
+                Menu("\(container.name) - \(container.image)") {
                     if container.ports.isEmpty {
                         Text("No published ports")
                             .foregroundStyle(.secondary)
@@ -102,47 +102,47 @@ struct MenuBarContentView: View {
                             .disabled(busy)
                         }
                     }
+                }
+            }
+        }
 
-                    Divider()
+        Section("Active Tunnels") {
+            if viewModel.tunnels.isEmpty {
+                Text("No active tunnels")
+                    .foregroundStyle(.secondary)
+            }
 
-                    if containerTunnels.isEmpty {
-                        Text("No tunnels")
-                            .foregroundStyle(.secondary)
-                    }
+            ForEach(viewModel.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
+                Menu {
+                    if let url = tunnel.publicURL {
+                        Button("Copy URL") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }
 
-                    ForEach(containerTunnels) { tunnel in
-                        Menu {
-                            if let url = tunnel.publicURL {
-                                Button("Copy URL") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                                }
-
-                                Button("Open in Browser") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-
-                            Button("Stop Tunnel") {
-                                viewModel.stopTunnel(id: tunnel.id)
-                            }
-                            .disabled(tunnel.status == .stopping)
-
-                            if let errorMessage = tunnel.errorMessage {
-                                Divider()
-                                Text(errorMessage)
-                                    .foregroundStyle(.red)
-
-                                if errorMessage.lowercased().contains("slim login") {
-                                    Button("Run slim login in Terminal") {
-                                        runSlimLoginInTerminal()
-                                    }
-                                }
-                            }
-                        } label: {
-                            tunnelStatusLabel(tunnel)
+                        Button("Open in Browser") {
+                            NSWorkspace.shared.open(url)
                         }
                     }
+
+                    Button("Stop Tunnel") {
+                        viewModel.stopTunnel(id: tunnel.id)
+                    }
+                    .disabled(tunnel.status == .stopping)
+
+                    if let errorMessage = tunnel.errorMessage {
+                        Divider()
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+
+                        if errorMessage.lowercased().contains("slim login") {
+                            Button("Run slim login in Terminal") {
+                                runSlimLoginInTerminal()
+                            }
+                        }
+                    }
+                } label: {
+                    tunnelStatusLabel(tunnel)
                 }
             }
         }
@@ -204,12 +204,11 @@ struct MenuBarContentView: View {
         })
     }
 
-    private func containerMenuTitle(container: RunningContainer, tunnels: [TunnelState]) -> String {
-        if tunnels.isEmpty {
-            return "\(container.name) - \(container.image)"
+    private func tunnelSort(lhs: TunnelState, rhs: TunnelState) -> Bool {
+        if lhs.containerName == rhs.containerName {
+            return lhs.hostPort < rhs.hostPort
         }
-
-        return "\(container.name) - \(container.image) (\(tunnels.count) tunnel\(tunnels.count == 1 ? "" : "s"))"
+        return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
     }
 
     private func portActionTitle(for port: ContainerPort) -> String {
