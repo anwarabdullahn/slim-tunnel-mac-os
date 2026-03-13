@@ -25,4 +25,20 @@ final class SlimErrorMapperTests: XCTestCase {
 
         XCTAssertEqual(mapped, message)
     }
+
+    func testFailureMessageIfPresentDetectsAuthHintsWithoutErrorKeyword() {
+        let line = "Please run slim login to continue"
+
+        let message = SlimErrorMapper.failureMessageIfPresent(in: line)
+
+        XCTAssertEqual(message, "Slim authentication is required. Run `slim login` in Terminal, then retry.")
+    }
+
+    func testFailureMessageIfPresentReturnsNilForNonFailureLogLine() {
+        let line = "connected to edge relay"
+
+        let message = SlimErrorMapper.failureMessageIfPresent(in: line)
+
+        XCTAssertNil(message)
+    }
 }

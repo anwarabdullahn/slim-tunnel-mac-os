@@ -49,6 +49,43 @@ final class SlimServiceTests: XCTestCase {
         XCTAssertTrue(terminated)
     }
 
+    func testStartTunnelDetectsLoginRequiredFailure() async throws {
+        let temporaryDirectory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
+
+        let script = """
+        #!/bin/sh
+        echo "Please run slim login to continue" 1>&2
+        exit 1
+        """
+        try installFakeSlimScript(in: temporaryDirectory, script: script)
+
+        let originalPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        setenv("PATH", "\(temporaryDirectory.path):\(originalPath)", 1)
+        defer { setenv("PATH", originalPath, 1) }
+
+        let commandRunner = CommandRunner()
+        let slimService = SlimService(commandRunner: commandRunner)
+        let events = TunnelEventCollector()
+
+        try await slimService.startTunnel(
+            tunnelID: UUID(),
+            containerID: "c2",
+            containerName: "api",
+            hostPort: 8080,
+            onEvent: { event in
+                Task {
+                    await events.append(event)
+                }
+            }
+        )
+
+        let failedWithAuthMessage = await waitUntil(timeoutNanoseconds: 2_000_000_000) {
+            await events.hasFailure(containing: "slim login")
+        }
+        XCTAssertTrue(failedWithAuthMessage)
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("slim-ui-tests-\(UUID().uuidString)", isDirectory: true)
@@ -100,6 +137,15 @@ private actor TunnelEventCollector {
         events.contains(where: {
             if case .terminated = $0 {
                 return true
+            }
+            return false
+        })
+    }
+
+    func hasFailure(containing value: String) -> Bool {
+        events.contains(where: {
+            if case .failed(let message) = $0 {
+                return message.localizedCaseInsensitiveContains(value)
             }
             return false
         })
