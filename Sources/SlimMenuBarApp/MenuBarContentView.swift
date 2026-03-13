@@ -44,7 +44,7 @@ struct MenuBarContentView: View {
                 Divider()
 
                 Toggle(isOn: launchAtLoginBinding) {
-                    Label("Launch at Login", systemImage: "power.circle")
+                    Text(SMAppService.mainApp.status == .enabled ? "🟢  Launch at Login" : "⚫️  Launch at Login")
                 }
             } label: {
                 Label("Settings", systemImage: "gear")
@@ -209,10 +209,12 @@ struct MenuBarContentView: View {
     }
 
     private func runSlimLoginInTerminal() {
-        let script = "tell application \"Terminal\" to do script \"slim login\""
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "slim login"]
+        process.environment = [
+            "PATH": "\(NSHomeDirectory())/.slim/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        ]
 
         do {
             try process.run()
