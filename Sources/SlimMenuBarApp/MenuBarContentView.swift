@@ -89,7 +89,7 @@ struct MenuBarContentView: View {
             ForEach(containerGroups()) { group in
                 Menu("\(group.name) (\(group.services.count))") {
                     ForEach(group.services) { service in
-                        Menu("\(service.serviceName) - \(service.container.image)") {
+                        Menu(service.serviceName) {
                             if service.container.ports.isEmpty {
                                 Text("No published ports")
                                     .foregroundStyle(.secondary)
