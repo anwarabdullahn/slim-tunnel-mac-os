@@ -89,6 +89,17 @@ public actor SlimService {
         processes[tunnelID] = nil
     }
 
+    public func checkAuth() async -> String? {
+        let result = try? await commandRunner.run("slim", arguments: ["whoami"])
+        guard let result, result.wasSuccessful else { return nil }
+        let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public func logout() async {
+        _ = try? await commandRunner.run("slim", arguments: ["logout"])
+    }
+
     public func stopAll() async {
         let allProcesses = processes
         for (id, process) in allProcesses {

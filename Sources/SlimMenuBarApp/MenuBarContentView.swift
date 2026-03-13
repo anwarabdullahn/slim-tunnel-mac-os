@@ -36,10 +36,20 @@ struct MenuBarContentView: View {
             Divider()
 
             Menu {
-                Button {
-                    runSlimLoginInTerminal()
-                } label: {
-                    Label("Slim Login", systemImage: "person.badge.key")
+                if let user = viewModel.slimUser {
+                    Text(user)
+                    Button {
+                        Task { await viewModel.slimLogout() }
+                    } label: {
+                        Label("Logout", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                } else {
+                    Button {
+                        runSlimLoginInTerminal()
+                        Task { await viewModel.refreshSlimAuth() }
+                    } label: {
+                        Label("Slim Login", systemImage: "person.badge.key")
+                    }
                 }
 
                 Divider()
@@ -74,6 +84,7 @@ struct MenuBarContentView: View {
         .task {
             await viewModel.loadIfNeeded()
             evaluateLoginPrompt(from: viewModel.tunnels)
+            await viewModel.refreshSlimAuth()
         }
         .onChange(of: viewModel.tunnels) { tunnels in
             evaluateLoginPrompt(from: tunnels)
