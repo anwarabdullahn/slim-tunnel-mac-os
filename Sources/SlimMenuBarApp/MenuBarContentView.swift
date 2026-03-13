@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Foundation
 import SlimCore
 
 struct MenuBarContentView: View {
@@ -97,6 +98,12 @@ struct MenuBarContentView: View {
                         Divider()
                         Text(errorMessage)
                             .foregroundStyle(.red)
+
+                        if errorMessage.lowercased().contains("slim login") {
+                            Button("Run slim login in Terminal") {
+                                runSlimLoginInTerminal()
+                            }
+                        }
                     }
                 }
             }
@@ -109,6 +116,19 @@ struct MenuBarContentView: View {
                 .controlSize(.small)
             Text(label)
                 .font(.caption)
+        }
+    }
+
+    private func runSlimLoginInTerminal() {
+        let script = "tell application \"Terminal\" to do script \"slim login\""
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+
+        do {
+            try process.run()
+        } catch {
+            NSSound.beep()
         }
     }
 }

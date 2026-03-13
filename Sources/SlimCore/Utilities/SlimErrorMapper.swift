@@ -27,4 +27,32 @@ public enum SlimErrorMapper {
 
         return trimmed
     }
+
+    public static func failureMessageIfPresent(in rawLine: String) -> String? {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+
+        let normalized = trimmed.lowercased()
+        let indicators = [
+            "error",
+            "failed",
+            "failure",
+            "denied",
+            "forbidden",
+            "unauthorized",
+            "not authenticated",
+            "login",
+            "not logged in",
+            "permission denied",
+            "operation not permitted"
+        ]
+
+        guard indicators.contains(where: { normalized.contains($0) }) else {
+            return nil
+        }
+
+        return userFacingMessage(from: trimmed)
+    }
 }

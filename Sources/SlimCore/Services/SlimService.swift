@@ -33,6 +33,8 @@ public actor SlimService {
         hostPort: Int,
         onEvent: @escaping @Sendable (SlimTunnelEvent) -> Void
     ) async throws {
+        let failureTracker = FailureTracker()
+
         do {
             let managedProcess = try await commandRunner.startStreaming(
                 "slim",
@@ -40,23 +42,34 @@ public actor SlimService {
                 environment: [:],
                 onStdoutLine: { line in
                     onEvent(.log(line))
+
+                    if let failureMessage = SlimErrorMapper.failureMessageIfPresent(in: line), failureTracker.markFirstFailure() {
+                        onEvent(.failed(failureMessage))
+                    }
+
                     if let url = SlimURLParser.extractFirstURL(from: line) {
                         onEvent(.activated(url))
                     }
                 },
                 onStderrLine: { line in
                     onEvent(.log(line))
-                    let normalized = line.lowercased()
-                    if normalized.contains("error") || normalized.contains("failed") || normalized.contains("denied") {
-                        onEvent(.failed(SlimErrorMapper.userFacingMessage(from: line)))
+
+                    if let failureMessage = SlimErrorMapper.failureMessageIfPresent(in: line), failureTracker.markFirstFailure() {
+                        onEvent(.failed(failureMessage))
                     }
+
                     if let url = SlimURLParser.extractFirstURL(from: line) {
                         onEvent(.activated(url))
                     }
                 },
                 onTerminate: { [weak self] exitCode in
                     Task {
-                        await self?.handleTermination(tunnelID: tunnelID, exitCode: exitCode, onEvent: onEvent)
+                        await self?.handleTermination(
+                            tunnelID: tunnelID,
+                            exitCode: exitCode,
+                            failureAlreadyReported: failureTracker.hasFailure,
+                            onEvent: onEvent
+                        )
                     }
                 }
             )
@@ -87,9 +100,38 @@ public actor SlimService {
     private func handleTermination(
         tunnelID: UUID,
         exitCode: Int32,
+        failureAlreadyReported: Bool,
         onEvent: @escaping @Sendable (SlimTunnelEvent) -> Void
     ) async {
         processes[tunnelID] = nil
+
+        if exitCode != 0 && !failureAlreadyReported {
+            onEvent(.failed("Slim share exited before activation. If authentication is required, run `slim login` in Terminal and retry."))
+        }
+
         onEvent(.terminated(exitCode))
+    }
+}
+
+private final class FailureTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var hasFailure: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func markFirstFailure() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if value {
+            return false
+        }
+
+        value = true
+        return true
     }
 }
