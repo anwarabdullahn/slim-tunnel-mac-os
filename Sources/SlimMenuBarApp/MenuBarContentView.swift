@@ -33,15 +33,19 @@ struct MenuBarContentView: View {
 
             Divider()
 
-            Button("Refresh") {
+            Button {
                 Task { await viewModel.refreshContainers() }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
             }
 
-            Button("Quit") {
+            Button {
                 Task {
                     await viewModel.shutdown()
                     NSApplication.shared.terminate(nil)
                 }
+            } label: {
+                Label("Quit", systemImage: "power")
             }
         }
         .task {
@@ -87,9 +91,9 @@ struct MenuBarContentView: View {
             }
 
             ForEach(containerGroups()) { group in
-                Menu("\(group.name) (\(group.services.count))") {
+                Menu {
                     ForEach(group.services) { service in
-                        Menu(service.serviceName) {
+                        Menu {
                             if service.container.ports.isEmpty {
                                 Text("No published ports")
                                     .foregroundStyle(.secondary)
@@ -103,8 +107,12 @@ struct MenuBarContentView: View {
                                     .disabled(busy)
                                 }
                             }
+                        } label: {
+                            Label(service.serviceName, systemImage: "shippingbox")
                         }
                     }
+                } label: {
+                    Label(group.name, systemImage: "square.stack.3d.up")
                 }
             }
         }
@@ -285,24 +293,26 @@ struct MenuBarContentView: View {
     }
 
     private func tunnelStatusLabel(_ tunnel: TunnelState) -> some View {
-        HStack(spacing: 4) {
-            Text("●")
-                .font(.system(size: 6, weight: .bold))
-                .foregroundStyle(tunnelStatusColor(tunnel.status))
-                .baselineOffset(-0.5)
-
-            Text("\(tunnelDisplayName(tunnel)):\(tunnel.hostPort) - \(tunnel.status.label)")
-        }
+        Text(tunnelStatusAttributedString(tunnel))
     }
 
-    private func tunnelStatusColor(_ status: TunnelStatus) -> Color {
+    private func tunnelStatusAttributedString(_ tunnel: TunnelState) -> AttributedString {
+        var dot = AttributedString(tunnelStatusDot(tunnel.status) + " ")
+        dot.font = .system(size: 8)
+
+        let name = AttributedString("\(tunnelDisplayName(tunnel)):\(tunnel.hostPort) - \(tunnel.status.label)")
+
+        return dot + name
+    }
+
+    private func tunnelStatusDot(_ status: TunnelStatus) -> String {
         switch status {
         case .active:
-            return .green
+            return "🟢"
         case .starting, .stopping:
-            return .yellow
+            return "🟡"
         case .failed:
-            return .red
+            return "🔴"
         }
     }
 
