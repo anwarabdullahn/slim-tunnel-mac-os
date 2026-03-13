@@ -20,6 +20,7 @@ public enum InstallerError: Error, LocalizedError {
 public actor InstallerService {
     private let commandRunner: any CommandRunning
     private let dependencies: DependencyService
+    private let installCommand = "curl -sL https://slim.sh/install.sh | sh"
 
     public init(commandRunner: any CommandRunning, dependencies: DependencyService) {
         self.commandRunner = commandRunner
@@ -37,14 +38,22 @@ public actor InstallerService {
         }
 
         progress("Installing Slim using the official installer script...")
-        let result = try await commandRunner.run(
+        let directInstall = try await commandRunner.run(
             "sh",
-            arguments: ["-lc", "curl -sL https://slim.sh/install.sh | sh"],
+            arguments: ["-lc", installCommand],
             environment: [:]
         )
 
-        if !result.wasSuccessful {
-            throw InstallerError.installFailed(result.preferredErrorOutput)
+        if !directInstall.wasSuccessful {
+            if shouldRetryWithAdminAuthorization(directInstall.preferredErrorOutput) {
+                progress("Installer needs administrator permission. Prompting for password...")
+                let elevated = try await runElevatedInstall()
+                if !elevated.wasSuccessful {
+                    throw InstallerError.installFailed(elevated.preferredErrorOutput)
+                }
+            } else {
+                throw InstallerError.installFailed(directInstall.preferredErrorOutput)
+            }
         }
 
         guard await dependencies.hasCommand("slim") else {
@@ -52,5 +61,27 @@ public actor InstallerService {
         }
 
         progress("Slim installed successfully.")
+    }
+
+    private func runElevatedInstall() async throws -> CommandResult {
+        let escapedCommand = installCommand
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = "do shell script \"\(escapedCommand)\" with administrator privileges"
+
+        return try await commandRunner.run(
+            "osascript",
+            arguments: ["-e", script],
+            environment: [:]
+        )
+    }
+
+    private func shouldRetryWithAdminAuthorization(_ output: String) -> Bool {
+        let normalized = output.lowercased()
+        return normalized.contains("password") ||
+            normalized.contains("sudo") ||
+            normalized.contains("permission denied") ||
+            normalized.contains("operation not permitted") ||
+            normalized.contains("no tty")
     }
 }
