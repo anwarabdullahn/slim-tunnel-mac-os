@@ -5,8 +5,8 @@ final class DockerServiceTests: XCTestCase {
     func testListRunningContainersParsesNDJSONRows() async throws {
         let mock = MockCommandRunner()
         let stdout = """
-        {"ID":"abc123","Image":"nginx:latest","Status":"Up 2 minutes","Names":"web","Ports":"0.0.0.0:8080->80/tcp"}
-        {"ID":"def456","Image":"redis:7","Status":"Up 1 minute","Names":"cache","Ports":""}
+        {"ID":"abc123","Image":"nginx:latest","Status":"Up 2 minutes","Names":"web","Ports":"0.0.0.0:8080->80/tcp","Labels":"com.docker.compose.project=cbip,com.docker.compose.service=warehouse-api"}
+        {"ID":"def456","Image":"redis:7","Status":"Up 1 minute","Names":"cache","Ports":"","Labels":""}
         """
 
         await mock.enqueueRunResponse(
@@ -28,6 +28,10 @@ final class DockerServiceTests: XCTestCase {
         XCTAssertEqual(containers[1].name, "web")
         XCTAssertEqual(containers[1].ports.first?.hostPort, 8080)
         XCTAssertTrue(containers[0].ports.isEmpty)
+        XCTAssertEqual(containers[1].composeProject, "cbip")
+        XCTAssertEqual(containers[1].composeService, "warehouse-api")
+        XCTAssertNil(containers[0].composeProject)
+        XCTAssertNil(containers[0].composeService)
 
         let invocations = await mock.recordedInvocations()
         XCTAssertEqual(invocations, [
