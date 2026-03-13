@@ -52,13 +52,19 @@ public actor DockerService {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first ?? row.id
 
+            let labels = parseLabels(row.labels)
+            let composeProject = labels["com.docker.compose.project"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let composeService = labels["com.docker.compose.service"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+
             containers.append(
                 RunningContainer(
                     id: row.id,
                     name: displayName,
                     image: row.image,
                     status: row.status,
-                    ports: DockerPortParser.parsePublishedPorts(row.ports)
+                    ports: DockerPortParser.parsePublishedPorts(row.ports),
+                    composeProject: composeProject?.isEmpty == true ? nil : composeProject,
+                    composeService: composeService?.isEmpty == true ? nil : composeService
                 )
             )
         }
@@ -66,6 +72,31 @@ public actor DockerService {
         return containers.sorted { lhs, rhs in
             lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    private func parseLabels(_ rawLabels: String) -> [String: String] {
+        let trimmed = rawLabels.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return [:]
+        }
+
+        var result: [String: String] = [:]
+        for part in trimmed.split(separator: ",") {
+            let segment = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let separatorIndex = segment.firstIndex(of: "=") else {
+                continue
+            }
+
+            let key = String(segment[..<separatorIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(segment[segment.index(after: separatorIndex)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else {
+                continue
+            }
+
+            result[key] = value
+        }
+
+        return result
     }
 }
 
@@ -75,6 +106,7 @@ private struct DockerPSRow: Decodable {
     let status: String
     let names: String
     let ports: String
+    let labels: String
 
     enum CodingKeys: String, CodingKey {
         case id = "ID"
@@ -82,5 +114,6 @@ private struct DockerPSRow: Decodable {
         case status = "Status"
         case names = "Names"
         case ports = "Ports"
+        case labels = "Labels"
     }
 }

@@ -27,12 +27,24 @@ public struct RunningContainer: Codable, Hashable, Identifiable, Sendable {
     public let image: String
     public let status: String
     public let ports: [ContainerPort]
+    public let composeProject: String?
+    public let composeService: String?
 
-    public init(id: String, name: String, image: String, status: String, ports: [ContainerPort]) {
+    public init(
+        id: String,
+        name: String,
+        image: String,
+        status: String,
+        ports: [ContainerPort],
+        composeProject: String? = nil,
+        composeService: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.image = image
         self.status = status
         self.ports = ports
+        self.composeProject = composeProject
+        self.composeService = composeService
     }
 }

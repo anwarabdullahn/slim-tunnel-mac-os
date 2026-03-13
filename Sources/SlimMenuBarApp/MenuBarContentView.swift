@@ -86,20 +86,23 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(viewModel.containers) { container in
-                let containerTunnels = tunnels(for: container)
-
-                Menu("\(container.name) - \(container.image)") {
-                    if container.ports.isEmpty {
-                        Text("No published ports")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(container.ports) { port in
-                            let busy = hasTunnel(for: port, in: containerTunnels)
-                            Button(portActionTitle(for: port)) {
-                                viewModel.expose(container: container, port: port)
+            ForEach(containerGroups()) { group in
+                Menu("\(group.name) (\(group.services.count))") {
+                    ForEach(group.services) { service in
+                        Menu("\(service.serviceName) - \(service.container.image)") {
+                            if service.container.ports.isEmpty {
+                                Text("No published ports")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                let serviceTunnels = tunnels(for: service.container)
+                                ForEach(service.container.ports) { port in
+                                    let busy = hasTunnel(for: port, in: serviceTunnels)
+                                    Button(portActionTitle(for: port)) {
+                                        viewModel.expose(container: service.container, port: port)
+                                    }
+                                    .disabled(busy)
+                                }
                             }
-                            .disabled(busy)
                         }
                     }
                 }
@@ -112,37 +115,41 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(viewModel.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
-                Menu {
-                    if let url = tunnel.publicURL {
-                        Button("Copy URL") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                        }
+            ForEach(tunnelGroups()) { group in
+                Menu("\(group.name) (\(group.tunnels.count))") {
+                    ForEach(group.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
+                        Menu {
+                            if let url = tunnel.publicURL {
+                                Button("Copy URL") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                                }
 
-                        Button("Open in Browser") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-
-                    Button("Stop Tunnel") {
-                        viewModel.stopTunnel(id: tunnel.id)
-                    }
-                    .disabled(tunnel.status == .stopping)
-
-                    if let errorMessage = tunnel.errorMessage {
-                        Divider()
-                        Text(errorMessage)
-                            .foregroundStyle(.red)
-
-                        if errorMessage.lowercased().contains("slim login") {
-                            Button("Run slim login in Terminal") {
-                                runSlimLoginInTerminal()
+                                Button("Open in Browser") {
+                                    NSWorkspace.shared.open(url)
+                                }
                             }
+
+                            Button("Stop Tunnel") {
+                                viewModel.stopTunnel(id: tunnel.id)
+                            }
+                            .disabled(tunnel.status == .stopping)
+
+                            if let errorMessage = tunnel.errorMessage {
+                                Divider()
+                                Text(errorMessage)
+                                    .foregroundStyle(.red)
+
+                                if errorMessage.lowercased().contains("slim login") {
+                                    Button("Run slim login in Terminal") {
+                                        runSlimLoginInTerminal()
+                                    }
+                                }
+                            }
+                        } label: {
+                            tunnelStatusLabel(tunnel)
                         }
                     }
-                } label: {
-                    tunnelStatusLabel(tunnel)
                 }
             }
         }
@@ -211,6 +218,79 @@ struct MenuBarContentView: View {
         return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
     }
 
+    private func containerGroups() -> [ContainerGroup] {
+        let serviceItems = viewModel.containers.map { container -> ContainerService in
+            ContainerService(container: container, serviceName: displayServiceName(for: container))
+        }
+
+        let grouped = Dictionary(grouping: serviceItems, by: { displayGroupName(for: $0.container) })
+
+        return grouped
+            .map { key, services in
+                ContainerGroup(
+                    name: key,
+                    services: services.sorted {
+                        $0.serviceName.localizedCaseInsensitiveCompare($1.serviceName) == .orderedAscending
+                    }
+                )
+            }
+            .sorted { lhs, rhs in
+                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    private func tunnelGroups() -> [TunnelGroup] {
+        let grouped = Dictionary(grouping: viewModel.tunnels, by: { tunnel in
+            if let container = viewModel.containers.first(where: { $0.id == tunnel.containerId }) {
+                return displayGroupName(for: container)
+            }
+            return fallbackGrouping(name: tunnel.containerName).group
+        })
+
+        return grouped
+            .map { key, tunnels in
+                TunnelGroup(name: key, tunnels: tunnels)
+            }
+            .sorted { lhs, rhs in
+                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    private func displayGroupName(for container: RunningContainer) -> String {
+        if let composeProject = container.composeProject?.trimmingCharacters(in: .whitespacesAndNewlines), !composeProject.isEmpty {
+            return composeProject
+        }
+
+        return fallbackGrouping(name: container.name).group
+    }
+
+    private func displayServiceName(for container: RunningContainer) -> String {
+        if let composeService = container.composeService?.trimmingCharacters(in: .whitespacesAndNewlines), !composeService.isEmpty {
+            return composeService
+        }
+
+        return fallbackGrouping(name: container.name).service
+    }
+
+    private func fallbackGrouping(name: String) -> (group: String, service: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ("Unknown", "Unknown")
+        }
+
+        let parts = trimmed.split(separator: "-").map(String.init)
+        if parts.count >= 3, let last = parts.last, Int(last) != nil {
+            let service = parts[parts.count - 2]
+            let groupParts = parts.dropLast(2)
+            let group = groupParts.joined(separator: "-")
+            if !group.isEmpty {
+                return (group, service)
+            }
+        }
+
+        return (trimmed, trimmed)
+    }
+
     private func portActionTitle(for port: ContainerPort) -> String {
         if port.hostPort == port.containerPort {
             return "Expose \(port.hostPort)/\(port.protocolType.rawValue)"
@@ -240,4 +320,25 @@ struct MenuBarContentView: View {
             return .red
         }
     }
+}
+
+private struct ContainerGroup: Identifiable {
+    let name: String
+    let services: [ContainerService]
+
+    var id: String { name }
+}
+
+private struct ContainerService: Identifiable {
+    let container: RunningContainer
+    let serviceName: String
+
+    var id: String { container.id }
+}
+
+private struct TunnelGroup: Identifiable {
+    let name: String
+    let tunnels: [TunnelState]
+
+    var id: String { name }
 }
