@@ -8,6 +8,7 @@ struct MenuBarContentView: View {
     @ObservedObject var viewModel: MenuBarViewModel
     @State private var loginPromptTunnel: TunnelState?
     @State private var promptedLoginTunnelIDs: Set<UUID> = []
+    @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         Group {
@@ -44,7 +45,12 @@ struct MenuBarContentView: View {
                 Divider()
 
                 Toggle(isOn: launchAtLoginBinding) {
-                    Text(SMAppService.mainApp.status == .enabled ? "🟢  Launch at Login" : "⚫️  Launch at Login")
+                    Label {
+                        Text("Launch at Login")
+                    } icon: {
+                        Image(systemName: "power.circle.fill")
+                            .foregroundColor(launchAtLogin ? .green : .secondary)
+                    }
                 }
             } label: {
                 Label("Settings", systemImage: "gear")
@@ -184,7 +190,7 @@ struct MenuBarContentView: View {
 
     private var launchAtLoginBinding: Binding<Bool> {
         Binding(
-            get: { SMAppService.mainApp.status == .enabled },
+            get: { launchAtLogin },
             set: { enabled in
                 do {
                     if enabled {
@@ -195,6 +201,7 @@ struct MenuBarContentView: View {
                 } catch {
                     // non-fatal: user may have denied the request
                 }
+                launchAtLogin = SMAppService.mainApp.status == .enabled
             }
         )
     }
@@ -209,12 +216,14 @@ struct MenuBarContentView: View {
     }
 
     private func runSlimLoginInTerminal() {
+        var env = ProcessInfo.processInfo.environment
+        let extraPaths = "\(NSHomeDirectory())/.slim/bin:/opt/homebrew/bin:/usr/local/bin"
+        env["PATH"] = "\(extraPaths):\(env["PATH"] ?? "/usr/bin:/bin")"
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "slim login"]
-        process.environment = [
-            "PATH": "\(NSHomeDirectory())/.slim/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        ]
+        process.environment = env
 
         do {
             try process.run()
