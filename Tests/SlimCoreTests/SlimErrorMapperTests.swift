@@ -41,4 +41,16 @@ final class SlimErrorMapperTests: XCTestCase {
 
         XCTAssertNil(message)
     }
+
+    func testIsAuthenticationRequiredMessageRecognizesMappedHint() {
+        let message = "Slim authentication is required. Run `slim login` in Terminal, then retry."
+
+        XCTAssertTrue(SlimErrorMapper.isAuthenticationRequiredMessage(message))
+    }
+
+    func testIsAuthenticationRequiredMessageRejectsGenericFailure() {
+        let message = "The selected host port is already in use. Pick another published port and retry."
+
+        XCTAssertFalse(SlimErrorMapper.isAuthenticationRequiredMessage(message))
+    }
 }
