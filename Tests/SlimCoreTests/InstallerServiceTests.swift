@@ -82,6 +82,46 @@ final class InstallerServiceTests: XCTestCase {
         }
     }
 
+    func testInstallSlimRetriesWithAdminAuthorizationWhenPasswordIsRequired() async throws {
+        let mock = MockCommandRunner()
+        await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
+        await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
+        await mock.enqueueRunResponse(
+            .success(
+                .testValue(
+                    command: "sh",
+                    arguments: ["-lc", "curl -sL https://slim.sh/install.sh | sh"],
+                    stderr: "sudo: a terminal is required to read the password",
+                    exitCode: 1
+                )
+            )
+        )
+        await mock.enqueueRunResponse(
+            .success(
+                .testValue(
+                    command: "osascript",
+                    arguments: ["-e", "do shell script \"curl -sL https://slim.sh/install.sh | sh\" with administrator privileges"],
+                    exitCode: 0
+                )
+            )
+        )
+        await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
+
+        let dependencyService = DependencyService(commandRunner: mock)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+
+        let progress = LockedStringBuffer()
+        try await installer.installSlim { message in
+            progress.append(message)
+        }
+
+        XCTAssertTrue(progress.values.contains("Installer needs administrator permission. Prompting for password..."))
+        XCTAssertTrue(progress.values.contains("Slim installed successfully."))
+
+        let invocations = await mock.recordedInvocations()
+        XCTAssertEqual(invocations.map(\.command), ["which", "which", "sh", "osascript", "which"])
+    }
+
     func testInstallSlimThrowsWhenCurlIsMissing() async {
         let mock = MockCommandRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
