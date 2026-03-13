@@ -55,4 +55,16 @@ public enum SlimErrorMapper {
 
         return userFacingMessage(from: trimmed)
     }
+
+    public static func isAuthenticationRequiredMessage(_ message: String) -> Bool {
+        let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.isEmpty {
+            return false
+        }
+
+        return normalized.contains("slim login") ||
+            normalized.contains("not authenticated") ||
+            normalized.contains("unauthorized") ||
+            normalized.contains("not logged in")
+    }
 }

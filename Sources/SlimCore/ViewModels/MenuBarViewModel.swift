@@ -22,8 +22,11 @@ public final class MenuBarViewModel: ObservableObject {
     private let telemetry: TelemetryService
     private let tunnelStore: TunnelStore
     private let refreshIntervalNanoseconds: UInt64
+    private let authRetryIntervalNanoseconds: UInt64
     private var hasLoaded = false
     private var refreshTask: Task<Void, Never>?
+    private var authRetryTasks: [UUID: Task<Void, Never>] = [:]
+    private var startingTunnelIDs: Set<UUID> = []
 
     public init(
         dependencies: DependencyService,
@@ -32,6 +35,7 @@ public final class MenuBarViewModel: ObservableObject {
         slimService: SlimService,
         telemetry: TelemetryService,
         refreshIntervalNanoseconds: UInt64 = 20_000_000_000,
+        authRetryIntervalNanoseconds: UInt64 = 3_000_000_000,
         tunnelStore: TunnelStore = TunnelStore()
     ) {
         self.dependencies = dependencies
@@ -40,6 +44,7 @@ public final class MenuBarViewModel: ObservableObject {
         self.slimService = slimService
         self.telemetry = telemetry
         self.refreshIntervalNanoseconds = refreshIntervalNanoseconds
+        self.authRetryIntervalNanoseconds = authRetryIntervalNanoseconds
         self.tunnelStore = tunnelStore
         syncTunnelsFromStore()
     }
@@ -63,6 +68,9 @@ public final class MenuBarViewModel: ObservableObject {
 
     deinit {
         refreshTask?.cancel()
+        for task in authRetryTasks.values {
+            task.cancel()
+        }
     }
 
     public func loadIfNeeded() async {
@@ -155,6 +163,7 @@ public final class MenuBarViewModel: ObservableObject {
             )
         )
         syncTunnelsFromStore()
+        cancelAuthRetry(for: tunnelID)
         record(
             .info,
             category: "tunnel",
@@ -162,29 +171,12 @@ public final class MenuBarViewModel: ObservableObject {
             metadata: ["container": container.name, "hostPort": String(port.hostPort)]
         )
 
-        Task {
-            do {
-                try await slimService.startTunnel(
-                    tunnelID: tunnelID,
-                    containerID: container.id,
-                    containerName: container.name,
-                    hostPort: port.hostPort,
-                    onEvent: { [weak self] event in
-                        Task { @MainActor in
-                            self?.handleTunnelEvent(event, tunnelID: tunnelID)
-                        }
-                    }
-                )
-            } catch {
-                markTunnelAsFailed(tunnelID: tunnelID, message: error.localizedDescription)
-                record(
-                    .error,
-                    category: "tunnel",
-                    "Failed to start tunnel",
-                    metadata: ["container": container.name, "hostPort": String(port.hostPort), "error": error.localizedDescription]
-                )
-            }
-        }
+        startTunnelProcess(
+            tunnelID: tunnelID,
+            containerID: container.id,
+            containerName: container.name,
+            hostPort: port.hostPort
+        )
     }
 
     public func stopTunnel(id: UUID) {
@@ -192,11 +184,13 @@ public final class MenuBarViewModel: ObservableObject {
             tunnel.status = .stopping
         }
         syncTunnelsFromStore()
+        cancelAuthRetry(for: id)
         record(.info, category: "tunnel", "Stopping tunnel", metadata: ["tunnelID": id.uuidString])
 
         Task {
             await slimService.stopTunnel(id)
             tunnelStore.remove(id: id)
+            startingTunnelIDs.remove(id)
             syncTunnelsFromStore()
             record(.info, category: "tunnel", "Stopped tunnel", metadata: ["tunnelID": id.uuidString])
         }
@@ -204,8 +198,12 @@ public final class MenuBarViewModel: ObservableObject {
 
     public func shutdown() async {
         stopAutoRefresh()
+        for id in Array(authRetryTasks.keys) {
+            cancelAuthRetry(for: id)
+        }
         await slimService.stopAll()
         tunnelStore.clear()
+        startingTunnelIDs.removeAll()
         syncTunnelsFromStore()
         record(.info, category: "app", "Shutdown complete; stopped all tunnels")
     }
@@ -215,6 +213,8 @@ public final class MenuBarViewModel: ObservableObject {
         case .log:
             return
         case .activated(let url):
+            startingTunnelIDs.remove(tunnelID)
+            cancelAuthRetry(for: tunnelID)
             tunnelStore.update(id: tunnelID) { tunnel in
                 tunnel.status = .active
                 tunnel.publicURL = url
@@ -223,11 +223,29 @@ public final class MenuBarViewModel: ObservableObject {
             syncTunnelsFromStore()
             record(.info, category: "tunnel", "Tunnel active", metadata: ["tunnelID": tunnelID.uuidString, "url": url.absoluteString])
         case .failed(let message):
-            markTunnelAsFailed(tunnelID: tunnelID, message: message)
-            record(.warning, category: "tunnel", "Tunnel reported failure", metadata: ["tunnelID": tunnelID.uuidString, "error": message])
+            startingTunnelIDs.remove(tunnelID)
+            if SlimErrorMapper.isAuthenticationRequiredMessage(message) {
+                tunnelStore.update(id: tunnelID) { tunnel in
+                    tunnel.status = .starting
+                    tunnel.errorMessage = "Slim login required. Complete login once; retrying automatically..."
+                }
+                syncTunnelsFromStore()
+                scheduleAuthRetry(for: tunnelID)
+                record(
+                    .warning,
+                    category: "tunnel",
+                    "Tunnel requires slim login; automatic retry scheduled",
+                    metadata: ["tunnelID": tunnelID.uuidString]
+                )
+            } else {
+                cancelAuthRetry(for: tunnelID)
+                markTunnelAsFailed(tunnelID: tunnelID, message: message)
+                record(.warning, category: "tunnel", "Tunnel reported failure", metadata: ["tunnelID": tunnelID.uuidString, "error": message])
+            }
         case .terminated(let exitCode):
+            startingTunnelIDs.remove(tunnelID)
             tunnelStore.update(id: tunnelID) { tunnel in
-                if exitCode != 0 && tunnel.status != .stopping {
+                if exitCode != 0 && tunnel.status != .stopping && authRetryTasks[tunnelID] == nil {
                     tunnel.status = .failed
                     if tunnel.errorMessage == nil {
                         tunnel.errorMessage = "Slim process exited with status \(exitCode)."
@@ -236,6 +254,7 @@ public final class MenuBarViewModel: ObservableObject {
             }
 
             if exitCode == 0 {
+                cancelAuthRetry(for: tunnelID)
                 tunnelStore.remove(id: tunnelID)
             }
             syncTunnelsFromStore()
@@ -257,6 +276,91 @@ public final class MenuBarViewModel: ObservableObject {
             tunnel.errorMessage = mappedMessage
         }
         syncTunnelsFromStore()
+    }
+
+    private func startTunnelProcess(
+        tunnelID: UUID,
+        containerID: String,
+        containerName: String,
+        hostPort: Int
+    ) {
+        guard !startingTunnelIDs.contains(tunnelID) else {
+            return
+        }
+
+        startingTunnelIDs.insert(tunnelID)
+        tunnelStore.update(id: tunnelID) { tunnel in
+            tunnel.status = .starting
+        }
+        syncTunnelsFromStore()
+
+        Task {
+            do {
+                try await slimService.startTunnel(
+                    tunnelID: tunnelID,
+                    containerID: containerID,
+                    containerName: containerName,
+                    hostPort: hostPort,
+                    onEvent: { [weak self] event in
+                        Task { @MainActor in
+                            self?.handleTunnelEvent(event, tunnelID: tunnelID)
+                        }
+                    }
+                )
+            } catch {
+                await MainActor.run {
+                    self.startingTunnelIDs.remove(tunnelID)
+                    self.markTunnelAsFailed(tunnelID: tunnelID, message: error.localizedDescription)
+                    self.record(
+                        .error,
+                        category: "tunnel",
+                        "Failed to start tunnel",
+                        metadata: ["container": containerName, "hostPort": String(hostPort), "error": error.localizedDescription]
+                    )
+                }
+            }
+        }
+    }
+
+    private func scheduleAuthRetry(for tunnelID: UUID) {
+        guard authRetryTasks[tunnelID] == nil else {
+            return
+        }
+
+        let interval = authRetryIntervalNanoseconds
+        authRetryTasks[tunnelID] = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: interval)
+                if Task.isCancelled {
+                    break
+                }
+
+                await MainActor.run {
+                    guard let self else { return }
+                    guard let tunnel = self.tunnels.first(where: { $0.id == tunnelID }) else {
+                        self.cancelAuthRetry(for: tunnelID)
+                        return
+                    }
+
+                    if tunnel.status == .active || tunnel.status == .stopping {
+                        self.cancelAuthRetry(for: tunnelID)
+                        return
+                    }
+
+                    self.startTunnelProcess(
+                        tunnelID: tunnelID,
+                        containerID: tunnel.containerId,
+                        containerName: tunnel.containerName,
+                        hostPort: tunnel.hostPort
+                    )
+                }
+            }
+        }
+    }
+
+    private func cancelAuthRetry(for tunnelID: UUID) {
+        authRetryTasks[tunnelID]?.cancel()
+        authRetryTasks[tunnelID] = nil
     }
 
     private func startAutoRefresh() {
