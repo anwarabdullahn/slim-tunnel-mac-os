@@ -19,11 +19,19 @@ final class InstallerServiceTests: XCTestCase {
         XCTAssertEqual(invocations.count, 1)
     }
 
-    func testInstallSlimUsesPrimaryHomebrewPath() async throws {
+    func testInstallSlimUsesOfficialScriptPath() async throws {
         let mock = MockCommandRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
-        await mock.enqueueRunResponse(.success(whichSuccess(command: "brew")))
-        await mock.enqueueRunResponse(.success(.testValue(command: "brew", arguments: ["install", "slim"], exitCode: 0)))
+        await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
+        await mock.enqueueRunResponse(
+            .success(
+                .testValue(
+                    command: "sh",
+                    arguments: ["-lc", "curl -sL https://slim.sh/install.sh | sh"],
+                    exitCode: 0
+                )
+            )
+        )
         await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
 
         let dependencyService = DependencyService(commandRunner: mock)
@@ -34,48 +42,60 @@ final class InstallerServiceTests: XCTestCase {
             progress.append(message)
         }
 
-        XCTAssertTrue(progress.values.contains("Installing Slim with Homebrew..."))
+        XCTAssertTrue(progress.values.contains("Installing Slim using the official installer script..."))
         XCTAssertTrue(progress.values.contains("Slim installed successfully."))
 
         let invocations = await mock.recordedInvocations()
-        XCTAssertEqual(invocations.map(\.command), ["which", "which", "brew", "which"])
+        XCTAssertEqual(invocations.map(\.command), ["which", "which", "sh", "which"])
     }
 
-    func testInstallSlimUsesFallbackTapWhenPrimaryInstallFails() async throws {
+    func testInstallSlimThrowsWhenScriptFails() async {
         let mock = MockCommandRunner()
         await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
-        await mock.enqueueRunResponse(.success(whichSuccess(command: "brew")))
-        await mock.enqueueRunResponse(.success(.testValue(command: "brew", arguments: ["install", "slim"], stderr: "No formula named slim", exitCode: 1)))
-        await mock.enqueueRunResponse(.success(.testValue(command: "brew", arguments: ["tap", "sourcegraph/tap"], exitCode: 0)))
-        await mock.enqueueRunResponse(.success(.testValue(command: "brew", arguments: ["install", "sourcegraph/tap/slim"], exitCode: 0)))
-        await mock.enqueueRunResponse(.success(whichSuccess(command: "slim")))
-
-        let dependencyService = DependencyService(commandRunner: mock)
-        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
-
-        let progress = LockedStringBuffer()
-        try await installer.installSlim { message in
-            progress.append(message)
-        }
-
-        XCTAssertTrue(progress.values.contains("Primary install failed. Trying sourcegraph tap fallback..."))
-        XCTAssertTrue(progress.values.contains("Slim installed successfully."))
-    }
-
-    func testInstallSlimThrowsWhenHomebrewIsMissing() async {
-        let mock = MockCommandRunner()
-        await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
-        await mock.enqueueRunResponse(.success(whichMissing(command: "brew")))
+        await mock.enqueueRunResponse(.success(whichSuccess(command: "curl")))
+        await mock.enqueueRunResponse(
+            .success(
+                .testValue(
+                    command: "sh",
+                    arguments: ["-lc", "curl -sL https://slim.sh/install.sh | sh"],
+                    stderr: "network unreachable",
+                    exitCode: 1
+                )
+            )
+        )
 
         let dependencyService = DependencyService(commandRunner: mock)
         let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
 
         do {
             try await installer.installSlim { _ in }
-            XCTFail("Expected InstallerError.homebrewUnavailable")
+            XCTFail("Expected InstallerError.installFailed")
         } catch let error as InstallerError {
             switch error {
-            case .homebrewUnavailable:
+            case .installFailed(let details):
+                XCTAssertTrue(details.contains("network unreachable"))
+            default:
+                XCTFail("Unexpected installer error: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testInstallSlimThrowsWhenCurlIsMissing() async {
+        let mock = MockCommandRunner()
+        await mock.enqueueRunResponse(.success(whichMissing(command: "slim")))
+        await mock.enqueueRunResponse(.success(whichMissing(command: "curl")))
+
+        let dependencyService = DependencyService(commandRunner: mock)
+        let installer = InstallerService(commandRunner: mock, dependencies: dependencyService)
+
+        do {
+            try await installer.installSlim { _ in }
+            XCTFail("Expected InstallerError.curlUnavailable")
+        } catch let error as InstallerError {
+            switch error {
+            case .curlUnavailable:
                 XCTAssertTrue(true)
             default:
                 XCTFail("Unexpected installer error: \(error)")
