@@ -14,7 +14,6 @@ public final class MenuBarViewModel: ObservableObject {
     @Published public private(set) var bootstrapState: BootstrapState = .idle
     @Published public private(set) var containers: [RunningContainer] = []
     @Published public private(set) var tunnels: [TunnelState] = []
-    @Published public private(set) var slimUser: String?
 
     private let dependencies: DependencyService
     private let installer: InstallerService
@@ -121,7 +120,6 @@ public final class MenuBarViewModel: ObservableObject {
 
         bootstrapState = .ready
         await refreshContainers(showErrors: true, source: "bootstrap")
-        await refreshSlimAuth()
         startAutoRefresh()
     }
 
@@ -152,15 +150,6 @@ public final class MenuBarViewModel: ObservableObject {
                 metadata: ["source": source, "error": error.localizedDescription]
             )
         }
-    }
-
-    public func refreshSlimAuth() async {
-        slimUser = await slimService.checkAuth()
-    }
-
-    public func slimLogout() async {
-        await slimService.logout()
-        slimUser = nil
     }
 
     public func expose(container: RunningContainer, port: ContainerPort) {

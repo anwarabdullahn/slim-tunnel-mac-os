@@ -6,8 +6,6 @@ import SlimCore
 
 struct MenuBarContentView: View {
     @ObservedObject var viewModel: MenuBarViewModel
-    @State private var loginPromptTunnel: TunnelState?
-    @State private var promptedLoginTunnelIDs: Set<UUID> = []
     @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -36,24 +34,6 @@ struct MenuBarContentView: View {
             Divider()
 
             Menu {
-                if let user = viewModel.slimUser {
-                    Text(user)
-                    Button {
-                        Task { await viewModel.slimLogout() }
-                    } label: {
-                        Label("Logout", systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                } else {
-                    Button {
-                        runSlimLoginInTerminal()
-                        Task { await viewModel.refreshSlimAuth() }
-                    } label: {
-                        Label("Slim Login", systemImage: "person.badge.key")
-                    }
-                }
-
-                Divider()
-
                 Toggle(isOn: launchAtLoginBinding) {
                     Label {
                         Text("Launch at Login")
@@ -83,37 +63,7 @@ struct MenuBarContentView: View {
         }
         .task {
             await viewModel.loadIfNeeded()
-            evaluateLoginPrompt(from: viewModel.tunnels)
-            await viewModel.refreshSlimAuth()
         }
-        .onChange(of: viewModel.tunnels) { tunnels in
-            evaluateLoginPrompt(from: tunnels)
-        }
-        .alert(
-            "Slim Login Required",
-            isPresented: Binding(
-                get: { loginPromptTunnel != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        loginPromptTunnel = nil
-                    }
-                }
-            ),
-            actions: {
-                Button("Run Login Again") {
-                    runSlimLoginInTerminal()
-                    loginPromptTunnel = nil
-                }
-                Button("Not Now", role: .cancel) {
-                    loginPromptTunnel = nil
-                }
-            },
-            message: {
-                if let tunnel = loginPromptTunnel {
-                    Text("\(tunnel.containerName):\(tunnel.hostPort) needs Slim authentication. Login has been opened automatically in Terminal; finish once and this tunnel will retry automatically.")
-                }
-            }
-        )
     }
 
     @ViewBuilder
@@ -185,12 +135,6 @@ struct MenuBarContentView: View {
                         Divider()
                         Text(errorMessage)
                             .foregroundStyle(.red)
-
-                        if errorMessage.lowercased().contains("slim login") {
-                            Button("Run slim login in Terminal") {
-                                runSlimLoginInTerminal()
-                            }
-                        }
                     }
                 } label: {
                     tunnelStatusLabel(tunnel)
@@ -224,45 +168,6 @@ struct MenuBarContentView: View {
             Text(label)
                 .font(.caption)
         }
-    }
-
-    private func runSlimLoginInTerminal() {
-        var env = ProcessInfo.processInfo.environment
-        let extraPaths = "\(NSHomeDirectory())/.slim/bin:/opt/homebrew/bin:/usr/local/bin"
-        env["PATH"] = "\(extraPaths):\(env["PATH"] ?? "/usr/bin:/bin")"
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "slim login"]
-        process.environment = env
-
-        do {
-            try process.run()
-        } catch {
-            NSSound.beep()
-        }
-    }
-
-    private func evaluateLoginPrompt(from tunnels: [TunnelState]) {
-        guard loginPromptTunnel == nil else {
-            return
-        }
-
-        guard let tunnel = tunnels.first(where: { tunnel in
-            guard !promptedLoginTunnelIDs.contains(tunnel.id) else {
-                return false
-            }
-            guard let errorMessage = tunnel.errorMessage else {
-                return false
-            }
-            return errorMessage.localizedCaseInsensitiveContains("slim login")
-        }) else {
-            return
-        }
-
-        promptedLoginTunnelIDs.insert(tunnel.id)
-        runSlimLoginInTerminal()
-        loginPromptTunnel = tunnel
     }
 
     private func tunnels(for container: RunningContainer) -> [TunnelState] {
