@@ -5,6 +5,8 @@ import SlimCore
 
 struct MenuBarContentView: View {
     @ObservedObject var viewModel: MenuBarViewModel
+    @State private var loginPromptTunnel: TunnelState?
+    @State private var promptedLoginTunnelIDs: Set<UUID> = []
 
     var body: some View {
         Group {
@@ -44,7 +46,36 @@ struct MenuBarContentView: View {
         }
         .task {
             await viewModel.loadIfNeeded()
+            evaluateLoginPrompt(from: viewModel.tunnels)
         }
+        .onChange(of: viewModel.tunnels) { tunnels in
+            evaluateLoginPrompt(from: tunnels)
+        }
+        .alert(
+            "Slim Login Required",
+            isPresented: Binding(
+                get: { loginPromptTunnel != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        loginPromptTunnel = nil
+                    }
+                }
+            ),
+            actions: {
+                Button("Open Login") {
+                    runSlimLoginInTerminal()
+                    loginPromptTunnel = nil
+                }
+                Button("Not Now", role: .cancel) {
+                    loginPromptTunnel = nil
+                }
+            },
+            message: {
+                if let tunnel = loginPromptTunnel {
+                    Text("\(tunnel.containerName):\(tunnel.hostPort) needs Slim authentication. Finish login once and this tunnel will retry automatically.")
+                }
+            }
+        )
     }
 
     @ViewBuilder
@@ -130,5 +161,26 @@ struct MenuBarContentView: View {
         } catch {
             NSSound.beep()
         }
+    }
+
+    private func evaluateLoginPrompt(from tunnels: [TunnelState]) {
+        guard loginPromptTunnel == nil else {
+            return
+        }
+
+        guard let tunnel = tunnels.first(where: { tunnel in
+            guard !promptedLoginTunnelIDs.contains(tunnel.id) else {
+                return false
+            }
+            guard let errorMessage = tunnel.errorMessage else {
+                return false
+            }
+            return errorMessage.localizedCaseInsensitiveContains("slim login")
+        }) else {
+            return
+        }
+
+        promptedLoginTunnelIDs.insert(tunnel.id)
+        loginPromptTunnel = tunnel
     }
 }
