@@ -7,6 +7,7 @@ import SlimCore
 struct MenuBarContentView: View {
     @ObservedObject var viewModel: MenuBarViewModel
     @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    @State private var cachedContainerGroups: [ContainerGroup] = []
 
     var body: some View {
         Group {
@@ -63,6 +64,10 @@ struct MenuBarContentView: View {
         }
         .task {
             await viewModel.loadIfNeeded()
+            cachedContainerGroups = containerGroups()
+        }
+        .onChange(of: viewModel.containers) { _ in
+            cachedContainerGroups = containerGroups()
         }
     }
 
@@ -74,7 +79,7 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(containerGroups()) { group in
+            ForEach(cachedContainerGroups) { group in
                 Menu {
                     ForEach(group.services) { service in
                         Menu {
@@ -107,7 +112,7 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(viewModel.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
+            ForEach(viewModel.tunnels) { tunnel in
                 Menu {
                     if let url = tunnel.publicURL {
                         Button("Copy URL") {
@@ -180,13 +185,6 @@ struct MenuBarContentView: View {
         tunnels.contains(where: { tunnel in
             tunnel.hostPort == port.hostPort && tunnel.status != .failed
         })
-    }
-
-    private func tunnelSort(lhs: TunnelState, rhs: TunnelState) -> Bool {
-        if lhs.containerName == rhs.containerName {
-            return lhs.hostPort < rhs.hostPort
-        }
-        return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
     }
 
     private func containerGroups() -> [ContainerGroup] {

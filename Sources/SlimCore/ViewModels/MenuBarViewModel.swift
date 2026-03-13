@@ -489,6 +489,11 @@ public final class MenuBarViewModel: ObservableObject {
     }
 
     private func syncTunnelsFromStore() {
-        tunnels = tunnelStore.tunnels
+        tunnels = tunnelStore.tunnels.sorted { lhs, rhs in
+            if lhs.containerName == rhs.containerName {
+                return lhs.hostPort < rhs.hostPort
+            }
+            return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
+        }
     }
 }
