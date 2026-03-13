@@ -220,11 +220,16 @@ struct MenuBarContentView: View {
     }
 
     private func tunnelStatusLabel(_ tunnel: TunnelState) -> some View {
-        Label {
-            Text("\(tunnel.hostPort) - \(tunnel.status.label)")
-        } icon: {
-            Image(systemName: "circle.fill")
-                .foregroundStyle(tunnelStatusColor(tunnel.status))
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tunnelStatusColor(tunnel.status))
+                .frame(width: 8, height: 8)
+                .overlay(
+                    Circle()
+                        .stroke(.black.opacity(0.15), lineWidth: 0.5)
+                )
+
+            Text("\(tunnel.containerName):\(tunnel.hostPort) - \(tunnel.status.label)")
         }
     }
 
