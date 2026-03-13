@@ -115,41 +115,37 @@ struct MenuBarContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(tunnelGroups()) { group in
-                Menu("\(group.name) (\(group.tunnels.count))") {
-                    ForEach(group.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
-                        Menu {
-                            if let url = tunnel.publicURL {
-                                Button("Copy URL") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                                }
+            ForEach(viewModel.tunnels.sorted(by: tunnelSort(lhs:rhs:))) { tunnel in
+                Menu {
+                    if let url = tunnel.publicURL {
+                        Button("Copy URL") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }
 
-                                Button("Open in Browser") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-
-                            Button("Stop Tunnel") {
-                                viewModel.stopTunnel(id: tunnel.id)
-                            }
-                            .disabled(tunnel.status == .stopping)
-
-                            if let errorMessage = tunnel.errorMessage {
-                                Divider()
-                                Text(errorMessage)
-                                    .foregroundStyle(.red)
-
-                                if errorMessage.lowercased().contains("slim login") {
-                                    Button("Run slim login in Terminal") {
-                                        runSlimLoginInTerminal()
-                                    }
-                                }
-                            }
-                        } label: {
-                            tunnelStatusLabel(tunnel)
+                        Button("Open in Browser") {
+                            NSWorkspace.shared.open(url)
                         }
                     }
+
+                    Button("Stop Tunnel") {
+                        viewModel.stopTunnel(id: tunnel.id)
+                    }
+                    .disabled(tunnel.status == .stopping)
+
+                    if let errorMessage = tunnel.errorMessage {
+                        Divider()
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+
+                        if errorMessage.lowercased().contains("slim login") {
+                            Button("Run slim login in Terminal") {
+                                runSlimLoginInTerminal()
+                            }
+                        }
+                    }
+                } label: {
+                    tunnelStatusLabel(tunnel)
                 }
             }
         }
@@ -239,23 +235,6 @@ struct MenuBarContentView: View {
             }
     }
 
-    private func tunnelGroups() -> [TunnelGroup] {
-        let grouped = Dictionary(grouping: viewModel.tunnels, by: { tunnel in
-            if let container = viewModel.containers.first(where: { $0.id == tunnel.containerId }) {
-                return displayGroupName(for: container)
-            }
-            return fallbackGrouping(name: tunnel.containerName).group
-        })
-
-        return grouped
-            .map { key, tunnels in
-                TunnelGroup(name: key, tunnels: tunnels)
-            }
-            .sorted { lhs, rhs in
-                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-            }
-    }
-
     private func displayGroupName(for container: RunningContainer) -> String {
         if let composeProject = container.composeProject?.trimmingCharacters(in: .whitespacesAndNewlines), !composeProject.isEmpty {
             return composeProject
@@ -334,11 +313,4 @@ private struct ContainerService: Identifiable {
     let serviceName: String
 
     var id: String { container.id }
-}
-
-private struct TunnelGroup: Identifiable {
-    let name: String
-    let tunnels: [TunnelState]
-
-    var id: String { name }
 }
