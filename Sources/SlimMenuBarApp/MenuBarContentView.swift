@@ -87,53 +87,60 @@ struct MenuBarContentView: View {
             }
 
             ForEach(viewModel.containers) { container in
-                Menu("\(container.name) - \(container.image)") {
+                let containerTunnels = tunnels(for: container)
+
+                Menu(containerMenuTitle(container: container, tunnels: containerTunnels)) {
                     if container.ports.isEmpty {
                         Text("No published ports")
-                    }
-
-                    ForEach(container.ports) { port in
-                        Button("Expose \(port.hostPort) -> \(port.containerPort)/\(port.protocolType.rawValue)") {
-                            viewModel.expose(container: container, port: port)
-                        }
-                    }
-                }
-            }
-        }
-
-        Section("Active Tunnels") {
-            if viewModel.tunnels.isEmpty {
-                Text("No active tunnels")
-                    .foregroundStyle(.secondary)
-            }
-
-            ForEach(viewModel.tunnels) { tunnel in
-                Menu("\(tunnel.containerName):\(tunnel.hostPort) - \(tunnel.status.label)") {
-                    if let url = tunnel.publicURL {
-                        Button("Copy URL") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                        }
-
-                        Button("Open in Browser") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-
-                    Button("Stop Tunnel") {
-                        viewModel.stopTunnel(id: tunnel.id)
-                    }
-                    .disabled(tunnel.status == .stopping)
-
-                    if let errorMessage = tunnel.errorMessage {
-                        Divider()
-                        Text(errorMessage)
-                            .foregroundStyle(.red)
-
-                        if errorMessage.lowercased().contains("slim login") {
-                            Button("Run slim login in Terminal") {
-                                runSlimLoginInTerminal()
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(container.ports) { port in
+                            let busy = hasTunnel(for: port, in: containerTunnels)
+                            Button(portActionTitle(for: port)) {
+                                viewModel.expose(container: container, port: port)
                             }
+                            .disabled(busy)
+                        }
+                    }
+
+                    Divider()
+
+                    if containerTunnels.isEmpty {
+                        Text("No tunnels")
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(containerTunnels) { tunnel in
+                        Menu {
+                            if let url = tunnel.publicURL {
+                                Button("Copy URL") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                                }
+
+                                Button("Open in Browser") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+
+                            Button("Stop Tunnel") {
+                                viewModel.stopTunnel(id: tunnel.id)
+                            }
+                            .disabled(tunnel.status == .stopping)
+
+                            if let errorMessage = tunnel.errorMessage {
+                                Divider()
+                                Text(errorMessage)
+                                    .foregroundStyle(.red)
+
+                                if errorMessage.lowercased().contains("slim login") {
+                                    Button("Run slim login in Terminal") {
+                                        runSlimLoginInTerminal()
+                                    }
+                                }
+                            }
+                        } label: {
+                            tunnelStatusLabel(tunnel)
                         }
                     }
                 }
@@ -183,5 +190,53 @@ struct MenuBarContentView: View {
         promptedLoginTunnelIDs.insert(tunnel.id)
         runSlimLoginInTerminal()
         loginPromptTunnel = tunnel
+    }
+
+    private func tunnels(for container: RunningContainer) -> [TunnelState] {
+        viewModel.tunnels
+            .filter { $0.containerId == container.id }
+            .sorted { lhs, rhs in lhs.hostPort < rhs.hostPort }
+    }
+
+    private func hasTunnel(for port: ContainerPort, in tunnels: [TunnelState]) -> Bool {
+        tunnels.contains(where: { tunnel in
+            tunnel.hostPort == port.hostPort && tunnel.status != .failed
+        })
+    }
+
+    private func containerMenuTitle(container: RunningContainer, tunnels: [TunnelState]) -> String {
+        if tunnels.isEmpty {
+            return "\(container.name) - \(container.image)"
+        }
+
+        return "\(container.name) - \(container.image) (\(tunnels.count) tunnel\(tunnels.count == 1 ? "" : "s"))"
+    }
+
+    private func portActionTitle(for port: ContainerPort) -> String {
+        if port.hostPort == port.containerPort {
+            return "Expose \(port.hostPort)/\(port.protocolType.rawValue)"
+        }
+
+        return "Expose \(port.hostPort) -> \(port.containerPort)/\(port.protocolType.rawValue)"
+    }
+
+    private func tunnelStatusLabel(_ tunnel: TunnelState) -> some View {
+        Label {
+            Text("\(tunnel.hostPort) - \(tunnel.status.label)")
+        } icon: {
+            Image(systemName: "circle.fill")
+                .foregroundStyle(tunnelStatusColor(tunnel.status))
+        }
+    }
+
+    private func tunnelStatusColor(_ status: TunnelStatus) -> Color {
+        switch status {
+        case .active:
+            return .green
+        case .starting, .stopping:
+            return .yellow
+        case .failed:
+            return .red
+        }
     }
 }
