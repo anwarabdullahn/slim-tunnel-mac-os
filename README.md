@@ -20,15 +20,17 @@ A lightweight macOS menu bar app for exposing Docker container ports as public t
 
 ## Installation
 
-### Build from source
+### Build a release app bundle
 
 ```bash
 git clone git@github.com:anwarabdullahn/slim-tunnel-mac-os.git
 cd slim-tunnel-mac-os
-swift build -c release
+./build-release.sh
 ```
 
-The built binary will be at `.build/release/SlimMenuBarApp`.
+This produces `release/Slim Tunnel.app`. Drag it into your `/Applications` folder.
+
+> **First launch:** right-click → **Open** to bypass Gatekeeper (unsigned build). After that it opens normally.
 
 > The `slim` CLI is installed automatically on first launch if not already present.
 
