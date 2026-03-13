@@ -12,7 +12,7 @@ struct SlimMenuBarApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Slim UI", systemImage: "point.3.filled.connected.trianglepath.dotted") {
+        MenuBarExtra("Slim UI", systemImage: "arrow.trianglehead.swap") {
             MenuBarContentView(viewModel: viewModel)
         }
     }
