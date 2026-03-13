@@ -48,7 +48,7 @@ public actor SlimService {
                     onEvent(.log(line))
                     let normalized = line.lowercased()
                     if normalized.contains("error") || normalized.contains("failed") || normalized.contains("denied") {
-                        onEvent(.failed(line))
+                        onEvent(.failed(SlimErrorMapper.userFacingMessage(from: line)))
                     }
                     if let url = SlimURLParser.extractFirstURL(from: line) {
                         onEvent(.activated(url))
@@ -63,7 +63,7 @@ public actor SlimService {
 
             processes[tunnelID] = managedProcess
         } catch {
-            throw SlimServiceError.startFailed(error.localizedDescription)
+            throw SlimServiceError.startFailed(SlimErrorMapper.userFacingMessage(from: error.localizedDescription))
         }
     }
 
