@@ -62,7 +62,7 @@ struct MenuBarContentView: View {
                 }
             ),
             actions: {
-                Button("Open Login") {
+                Button("Run Login Again") {
                     runSlimLoginInTerminal()
                     loginPromptTunnel = nil
                 }
@@ -72,7 +72,7 @@ struct MenuBarContentView: View {
             },
             message: {
                 if let tunnel = loginPromptTunnel {
-                    Text("\(tunnel.containerName):\(tunnel.hostPort) needs Slim authentication. Finish login once and this tunnel will retry automatically.")
+                    Text("\(tunnel.containerName):\(tunnel.hostPort) needs Slim authentication. Login has been opened automatically in Terminal; finish once and this tunnel will retry automatically.")
                 }
             }
         )
@@ -181,6 +181,7 @@ struct MenuBarContentView: View {
         }
 
         promptedLoginTunnelIDs.insert(tunnel.id)
+        runSlimLoginInTerminal()
         loginPromptTunnel = tunnel
     }
 }
