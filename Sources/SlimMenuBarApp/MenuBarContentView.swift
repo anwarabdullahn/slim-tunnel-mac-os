@@ -1,0 +1,114 @@
+import SwiftUI
+import AppKit
+import SlimCore
+
+struct MenuBarContentView: View {
+    @ObservedObject var viewModel: MenuBarViewModel
+
+    var body: some View {
+        Group {
+            switch viewModel.bootstrapState {
+            case .idle:
+                statusRow(label: "Loading...")
+
+            case .loading(let message):
+                statusRow(label: message)
+
+            case .installing(let message):
+                statusRow(label: message)
+
+            case .error(let message):
+                Text(message)
+                    .font(.caption)
+                Button("Retry") {
+                    Task { await viewModel.load() }
+                }
+
+            case .ready:
+                readyContent
+            }
+
+            Divider()
+
+            Button("Refresh") {
+                Task { await viewModel.refreshContainers() }
+            }
+
+            Button("Quit") {
+                Task {
+                    await viewModel.shutdown()
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+        }
+        .task {
+            await viewModel.loadIfNeeded()
+        }
+    }
+
+    @ViewBuilder
+    private var readyContent: some View {
+        Section("Running Containers") {
+            if viewModel.containers.isEmpty {
+                Text("No running containers")
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(viewModel.containers) { container in
+                Menu("\(container.name) - \(container.image)") {
+                    if container.ports.isEmpty {
+                        Text("No published ports")
+                    }
+
+                    ForEach(container.ports) { port in
+                        Button("Expose \(port.hostPort) -> \(port.containerPort)/\(port.protocolType.rawValue)") {
+                            viewModel.expose(container: container, port: port)
+                        }
+                    }
+                }
+            }
+        }
+
+        Section("Active Tunnels") {
+            if viewModel.tunnels.isEmpty {
+                Text("No active tunnels")
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(viewModel.tunnels) { tunnel in
+                Menu("\(tunnel.containerName):\(tunnel.hostPort) - \(tunnel.status.label)") {
+                    if let url = tunnel.publicURL {
+                        Button("Copy URL") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        }
+
+                        Button("Open in Browser") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+
+                    Button("Stop Tunnel") {
+                        viewModel.stopTunnel(id: tunnel.id)
+                    }
+                    .disabled(tunnel.status == .stopping)
+
+                    if let errorMessage = tunnel.errorMessage {
+                        Divider()
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+        }
+    }
+
+    private func statusRow(label: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text(label)
+                .font(.caption)
+        }
+    }
+}
