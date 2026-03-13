@@ -90,14 +90,14 @@ public actor SlimService {
     }
 
     public func checkAuth() async -> String? {
-        let result = try? await commandRunner.run("slim", arguments: ["whoami"])
+        let result = try? await commandRunner.run("slim", arguments: ["whoami"], environment: [:])
         guard let result, result.wasSuccessful else { return nil }
-        let trimmed = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = result.stdout.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
     public func logout() async {
-        _ = try? await commandRunner.run("slim", arguments: ["logout"])
+        _ = try? await commandRunner.run("slim", arguments: ["logout"], environment: [:])
     }
 
     public func stopAll() async {
